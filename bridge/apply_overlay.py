@@ -49,3 +49,35 @@ patch(
     + "                    continue\n",
     "heartbeat reconnects when there is no connection",
 )
+
+# 3. Cap how long one utterance may run. Upstream waits for VAD silence with
+#    no timeout, so a noisy room keeps the server listening forever and the
+#    assistant never answers. On timeout, treat it as the end of the sentence.
+anchor = (
+    "        # 等待说话结束\n"
+    "        vad.resume(\"silence\")\n"
+    "        step, _ = await self.wait_next_step()\n"
+    "        if step != Step.on_silence:\n"
+    "            return\n"
+)
+patch(
+    "examples/xiaozhi/xiaozhi/event.py",
+    anchor,
+    "        # 等待说话结束（最长 MAX_LISTEN_SECONDS 秒）\n"
+    "        vad.resume(\"silence\")\n"
+    "        step, _ = await self.wait_next_step(\n"
+    "            timeout=int(os.environ.get(\"MAX_LISTEN_SECONDS\", \"15\"))\n"
+    "        )\n"
+    "        if step == \"timeout\":\n"
+    "            vad.pause()\n"
+    "            print(\"⏱️ 说话超时，按说完处理\")\n"
+    "        elif step != Step.on_silence:\n"
+    "            return\n",
+    "utterance capped at MAX_LISTEN_SECONDS",
+)
+patch(
+    "examples/xiaozhi/xiaozhi/event.py",
+    "import asyncio\n",
+    "import asyncio\nimport os\n",
+    "event.py imports os",
+)

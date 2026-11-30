@@ -51,7 +51,9 @@ APP_CONFIG = {
         "after_wakeup": after_wakeup,
     },
     "vad": {
-        "threshold": float(os.environ.get("VAD_THRESHOLD", "0.10")),
+        # Silero's own default. Upstream's 0.10 counted room noise as speech
+        # and the bridge never saw the end of a sentence.
+        "threshold": float(os.environ.get("VAD_THRESHOLD", "0.5")),
         "min_speech_duration": 250,
         "min_silence_duration": int(os.environ.get("VAD_MIN_SILENCE_MS", "500")),
     },

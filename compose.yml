@@ -52,6 +52,10 @@ services:
       - DEVICE_ID=${DEVICE_ID:-02:00:00:00:00:06}
       - WAKE_WORDS=${WAKE_WORDS:-你好小智}
       - WAKE_REPLY=${WAKE_REPLY:-我在}
+      # Speech probability above which a frame counts as speech. Upstream's
+      # 0.10 let room noise count as speech, so "done talking" never came.
+      - VAD_THRESHOLD=${VAD_THRESHOLD:-0.5}
+      - MAX_LISTEN_SECONDS=${MAX_LISTEN_SECONDS:-15}
       - CONTROL_TOKEN_FILE=/run/secrets/control_token
       - CONTROL_ALLOWED_HOSTS=${MUSIC_HOST:?set MUSIC_HOST (MusicNest host) in .env}
     ports:
