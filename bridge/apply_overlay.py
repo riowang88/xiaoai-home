@@ -1,22 +1,51 @@
-"""Hook control.py into the upstream bridge. Fails the build if upstream moved.
+"""Patch the upstream bridge. Fails the build if upstream moved.
 
 Run from the root of an open-xiaoai checkout.
+
+1. Start control.py next to the bridge (XiaoZhi.run()).
+2. Reconnect to the server when there is no connection at all. Upstream's
+   heartbeat only reconnects when a ping on an *existing* socket fails, so if
+   the first connect fails — the server still loading its ASR model, or
+   restarting — the bridge never retries: it hears the wake word and has
+   nobody to talk to.
 """
 
 import pathlib
 import sys
 
-target = pathlib.Path("examples/xiaozhi/xiaozhi/xiaozhi.py")
-src = target.read_text(encoding="utf-8")
+
+def patch(path, anchor, replacement, what):
+    target = pathlib.Path(path)
+    src = target.read_text(encoding="utf-8")
+    if src.count(anchor) != 1:
+        sys.exit(f"apply_overlay: anchor for {what} not found exactly once in {target}; upstream changed")
+    target.write_text(src.replace(anchor, replacement), encoding="utf-8")
+    print(f"apply_overlay: {what}")
+
 
 anchor = "        asyncio.run_coroutine_threadsafe(XiaoAI.init_xiaoai(), self.loop)\n"
-hook = (
+patch(
+    "examples/xiaozhi/xiaozhi/xiaozhi.py",
+    anchor,
     anchor
     + "        from xiaozhi.services.control import start_control_server\n"
-    + "        asyncio.run_coroutine_threadsafe(start_control_server(), self.loop)\n"
+    + "        asyncio.run_coroutine_threadsafe(start_control_server(), self.loop)\n",
+    "control server hooked into XiaoZhi.run()",
 )
 
-if src.count(anchor) != 1:
-    sys.exit(f"apply_overlay: anchor not found exactly once in {target}; upstream changed")
-target.write_text(src.replace(anchor, hook), encoding="utf-8")
-print("apply_overlay: control server hooked into XiaoZhi.run()")
+anchor = (
+    "    async def heartbeat(self):\n"
+    "        while True:\n"
+)
+patch(
+    "examples/xiaozhi/xiaozhi/services/protocols/websocket_protocol.py",
+    anchor,
+    anchor
+    + "            if self.websocket is None or not self.connected:\n"
+    + "                if await self.connect():\n"
+    + "                    print('✅ 已连接小智服务端')\n"
+    + "                else:\n"
+    + "                    await asyncio.sleep(5)\n"
+    + "                    continue\n",
+    "heartbeat reconnects when there is no connection",
+)
