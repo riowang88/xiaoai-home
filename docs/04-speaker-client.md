@@ -1,7 +1,7 @@
 # 4. Point the speaker at the assistant
 
-The client binary comes from CI (`client-armv7` artifact of `publish.yml`),
-built from the same pinned open-xiaoai commit as the image — not downloaded
+The client binary is attached to each GitHub release (built by CI,
+from the same pinned open-xiaoai commit as the image) — not downloaded
 from a release page at boot.
 
 ```sh

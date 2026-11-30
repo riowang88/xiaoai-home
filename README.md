@@ -42,7 +42,7 @@ music and your history do not go through Xiaomi.
 1. [Flash the speaker](docs/01-flash.md) — back up all flash, patch slot A, keep stock in slot B.
 2. [Harden it](docs/02-harden.md) — the stock image carries a root SSH key nobody here owns.
 3. [Deploy the NAS side](docs/03-deploy.md).
-4. [Point the speaker at it](docs/04-speaker-client.md).
+4. [Point the speaker at it](docs/04-speaker-client.md) — the speaker client is attached to each [release](https://github.com/riowang88/xiaoai-home/releases).
 
 ## Known limits
 
