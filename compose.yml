@@ -1,14 +1,10 @@
 # Deploy dir layout (e.g. /volume1/docker/xiaoai-backend on Synology):
 #   compose.yml
-#   .env                       IMAGE_TAG=<commit sha>  (pin; `latest` moves)
+#   .env                       IMAGE_TAG=<commit sha>, MUSICNEST_URL, CLAUDE_PROXY
 #   secrets/anthropic_key      Claude API key
 #   secrets/musicnest_key      MusicNest listener key (not an admin key)
-#   secrets/control_token      random string shared by server and bridge
-#   server/data/.config.yaml   from server/config.example.yaml
-#   server/models/sense-voice/ ASR model, downloaded on first start
 #
-# Only the bridge's 4399 is published: the speaker connects to it. The server
-# and the bridge's control port stay on the compose network.
+# One container. The speaker's client connects to 4399.
 #
 # The subnet is explicit because a host with many compose projects runs out
 # of Docker's default pools ("could not find an available, non-overlapping
@@ -21,44 +17,20 @@ networks:
         - subnet: ${XIAOAI_SUBNET:-10.88.66.0/24}
 
 services:
-  xiaozhi-server:
-    image: docker.io/rio22/xiaoai-server:${IMAGE_TAG:-latest}
-    container_name: xiaozhi-server
+  xiaoai-assistant:
+    image: docker.io/rio22/xiaoai-assistant:${IMAGE_TAG:-latest}
+    container_name: xiaoai-assistant
     restart: unless-stopped
-    security_opt:
-      - seccomp:unconfined
     environment:
       - TZ=Asia/Shanghai
-    volumes:
-      - ./server/data:/opt/xiaozhi-esp32-server/data
-      # Only the ASR model dir: the image's own models/ holds the VAD model,
-      # and mounting over the whole directory hides it.
-      - ./server/models/sense-voice:/opt/xiaozhi-esp32-server/models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17
-      - ./secrets/anthropic_key:/run/secrets/anthropic_key:ro
-      - ./secrets/musicnest_key:/run/secrets/musicnest_key:ro
-      - ./secrets/control_token:/run/secrets/control_token:ro
-
-  xiaoai-bridge:
-    image: docker.io/rio22/xiaoai-bridge:${IMAGE_TAG:-latest}
-    container_name: xiaoai-bridge
-    restart: unless-stopped
-    depends_on:
-      - xiaozhi-server
-    environment:
-      - TZ=Asia/Shanghai
-      - XIAOZHI_SERVER=xiaozhi-server
-      # Fixed MAC-shaped id: the default derives it from the container's MAC,
-      # which changes every time the container is recreated.
-      - DEVICE_ID=${DEVICE_ID:-02:00:00:00:00:06}
-      - WAKE_WORDS=${WAKE_WORDS:-你好小智}
-      - WAKE_REPLY=${WAKE_REPLY:-我在}
-      # Speech probability above which a frame counts as speech. Upstream's
-      # 0.10 let room noise count as speech, so "done talking" never came.
-      - VAD_THRESHOLD=${VAD_THRESHOLD:-0.5}
-      - MAX_LISTEN_SECONDS=${MAX_LISTEN_SECONDS:-15}
-      - CONTROL_TOKEN_FILE=/run/secrets/control_token
-      - CONTROL_ALLOWED_HOSTS=${MUSIC_HOST:?set MUSIC_HOST (MusicNest host) in .env}
+      - ANTHROPIC_API_KEY_FILE=/run/secrets/anthropic_key
+      - CLAUDE_MODEL=${CLAUDE_MODEL:-claude-opus-5-5}
+      - CLAUDE_EFFORT=${CLAUDE_EFFORT:-low}
+      - CLAUDE_PROXY=${CLAUDE_PROXY:-}
+      - MUSICNEST_URL=${MUSICNEST_URL:?set MUSICNEST_URL (LAN address the speaker can reach) in .env}
+      - MUSICNEST_KEY_FILE=/run/secrets/musicnest_key
     ports:
       - "4399:4399"
     volumes:
-      - ./secrets/control_token:/run/secrets/control_token:ro
+      - ./secrets/anthropic_key:/run/secrets/anthropic_key:ro
+      - ./secrets/musicnest_key:/run/secrets/musicnest_key:ro
