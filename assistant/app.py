@@ -61,11 +61,17 @@ class Assistant:
             event = json.loads(raw)
         except ValueError:
             return
-        if event.get("event") != "instruction":
+        if not isinstance(event, dict) or event.get("event") != "instruction":
+            return
+        data = event.get("data")
+        # The client also reports {"data": "NewFile"} when the log rotates.
+        if not isinstance(data, dict):
             return
         try:
-            line = json.loads((event.get("data") or {}).get("NewLine") or "")
+            line = json.loads(data.get("NewLine") or "")
         except ValueError:
+            return
+        if not isinstance(line, dict):
             return
         header = line.get("header") or {}
         if (header.get("namespace"), header.get("name")) != ("SpeechRecognizer", "RecognizeResult"):
