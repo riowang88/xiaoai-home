@@ -53,18 +53,16 @@ ENV CLI=true \
 COPY --from=builder /app/.venv /app/.venv
 COPY --from=source /src/examples/xiaozhi/main.py /src/examples/xiaozhi/config.py ./
 COPY --from=source /src/examples/xiaozhi/xiaozhi ./xiaozhi
+# sherpa-onnx links plain `libonnxruntime.so`. Upstream downloaded it from
+# github.com/microsoft/onnxruntime releases, which now 404s; the onnxruntime
+# 1.23.2 wheel already in the venv ships the same library, so link that.
 RUN set -eux; \
-    case "${TARGETARCH}" in \
-      arm64) ort_arch="aarch64" ;; \
-      amd64) ort_arch="x64" ;; \
-      *) echo "unsupported arch: ${TARGETARCH}" >&2; exit 1 ;; \
-    esac; \
-    curl -fsSL "https://github.com/microsoft/onnxruntime/releases/download/v1.23.2/onnxruntime-linux-${ort_arch}-1.23.2.tgz" -o /tmp/ort.tgz; \
-    tar -xzf /tmp/ort.tgz -C /tmp; \
-    cp /tmp/onnxruntime-linux-${ort_arch}-1.23.2/lib/libonnxruntime.so.1.23.2 /usr/local/lib/; \
+    lib=/app/.venv/lib/python3.12/site-packages/onnxruntime/capi/libonnxruntime.so.1.23.2; \
+    test -f "$lib"; \
+    ln -sf "$lib" /usr/local/lib/libonnxruntime.so.1.23.2; \
     ln -sf libonnxruntime.so.1.23.2 /usr/local/lib/libonnxruntime.so; \
     ldconfig; \
-    rm -rf /tmp/ort.tgz /tmp/onnxruntime-linux-${ort_arch}-1.23.2
+    /app/.venv/bin/python -c "import sherpa_onnx, onnxruntime; print('sherpa', sherpa_onnx.__version__, 'ort', onnxruntime.__version__)"
 # 4399: speaker client websocket. 4400: control endpoint (LAN only).
 EXPOSE 4399 4400
 CMD ["/bin/bash", "-c", "source /app/.venv/bin/activate && python xiaozhi/services/audio/kws/keywords.py && exec python main.py"]
