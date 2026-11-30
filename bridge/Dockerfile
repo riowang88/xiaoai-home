@@ -53,6 +53,17 @@ ENV CLI=true \
 COPY --from=builder /app/.venv /app/.venv
 COPY --from=source /src/examples/xiaozhi/main.py /src/examples/xiaozhi/config.py ./
 COPY --from=source /src/examples/xiaozhi/xiaozhi ./xiaozhi
+# VAD + KWS models (silero, zipformer keyword spotter) are not in upstream's
+# git tree; they ship as a release asset. Pinned by hash.
+ARG MODELS_URL=https://github.com/idootop/open-xiaoai/releases/download/vad-kws-models/models.zip
+ARG MODELS_SHA256=97272c44184a0f8222726a164f35e0a504177240181753ae13230790c29eb566
+RUN set -eux; \
+    apt-get update && apt-get install -y --no-install-recommends unzip && rm -rf /var/lib/apt/lists/*; \
+    curl -fsSL "$MODELS_URL" -o /tmp/models.zip; \
+    echo "$MODELS_SHA256  /tmp/models.zip" | sha256sum -c -; \
+    unzip -o -q /tmp/models.zip -d /app/xiaozhi; \
+    rm /tmp/models.zip; \
+    test -f /app/xiaozhi/models/tokens.txt && test -f /app/xiaozhi/models/silero_vad.onnx
 # sherpa-onnx links plain `libonnxruntime.so`. Upstream downloaded it from
 # github.com/microsoft/onnxruntime releases, which now 404s; the onnxruntime
 # 1.23.2 wheel already in the venv ships the same library, so link that.
