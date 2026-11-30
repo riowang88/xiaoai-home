@@ -5,7 +5,7 @@
 #   secrets/musicnest_key      MusicNest listener key (not an admin key)
 #   secrets/control_token      random string shared by server and bridge
 #   server/data/.config.yaml   from server/config.example.yaml
-#   server/models/             ASR/VAD models, downloaded on first start
+#   server/models/sense-voice/ ASR model, downloaded on first start
 #
 # Only the bridge's 4399 is published: the speaker connects to it. The server
 # and the bridge's control port stay on the compose network.
@@ -31,7 +31,9 @@ services:
       - TZ=Asia/Shanghai
     volumes:
       - ./server/data:/opt/xiaozhi-esp32-server/data
-      - ./server/models:/opt/xiaozhi-esp32-server/models
+      # Only the ASR model dir: the image's own models/ holds the VAD model,
+      # and mounting over the whole directory hides it.
+      - ./server/models/sense-voice:/opt/xiaozhi-esp32-server/models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17
       - ./secrets/anthropic_key:/run/secrets/anthropic_key:ro
       - ./secrets/musicnest_key:/run/secrets/musicnest_key:ro
       - ./secrets/control_token:/run/secrets/control_token:ro
