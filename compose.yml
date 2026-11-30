@@ -9,6 +9,16 @@
 #
 # Only the bridge's 4399 is published: the speaker connects to it. The server
 # and the bridge's control port stay on the compose network.
+#
+# The subnet is explicit because a host with many compose projects runs out
+# of Docker's default pools ("could not find an available, non-overlapping
+# IPv4 address pool"). Pick one `ip route` does not already list.
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${XIAOAI_SUBNET:-10.88.66.0/24}
 
 services:
   xiaozhi-server:
