@@ -1,4 +1,4 @@
-"""Claude with three tools, over the official anthropic SDK.
+"""Claude with three tools (four with a TV), over the official anthropic SDK.
 
 Conversation history is kept for a few minutes so follow-ups work
 ("再大声点"), then dropped. It is only ever appended to — assistant turns go
@@ -15,6 +15,9 @@ import anthropic
 import requests
 from anthropic import DefaultHttpxClient
 
+from radio import Radio, track_info
+from tv import TV
+
 log = logging.getLogger("agent")
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
@@ -23,9 +26,13 @@ MAX_TOOL_ROUNDS = 4
 DEFAULT_PROMPT = """你是家里的语音助手，住在一台小爱音箱里，和家人说话。
 回答会被直接念出来：用口语，一般一两句话；不用列表、Markdown、表情符号，不念网址。
 不确定就直说，不编造。
-想听歌用 play_song；暂停、继续、停止、调音量用 music_control。
+想听歌用 play_song；一首放完会自动接着放风格相近的歌。
+暂停、继续、停止、换一首、调音量用 music_control。
 闹钟、提醒、定时、倒计时、天气预报、控制家里的米家设备（灯、空调、窗帘等）这类事，
 用 ask_xiaoai 把用户原话交给音箱自带的小爱去做，然后不用再说话。"""
+
+TV_PROMPT = """
+电视（开关、音量、暂停、打开某个应用）用 tv_control，不要交给小爱；做完简单说一声。"""
 
 TOOLS = [
     {
@@ -46,13 +53,17 @@ TOOLS = [
         "name": "music_control",
         "description": (
             "控制音箱上的音乐。pause 暂停；resume 继续（会从头重放上一首）；stop 停止；"
-            "volume 把音量设为 volume（0-100）。"
+            "next 换下一首风格相近的歌；volume 把音量设为 volume（0-100）。"
+            "volume 以外的操作 volume 填 0。"
         ),
         "strict": True,
         "input_schema": {
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["pause", "resume", "stop", "volume"]},
+                "action": {
+                    "type": "string",
+                    "enum": ["pause", "resume", "stop", "next", "volume"],
+                },
                 "volume": {"type": "integer"},
             },
             "required": ["action", "volume"],
@@ -92,12 +103,17 @@ class Agent:
         self.max_tokens = int(os.environ.get("CLAUDE_MAX_TOKENS", "1024"))
         self.memory_seconds = int(os.environ.get("MEMORY_SECONDS", "300"))
         self.system = os.environ.get("SYSTEM_PROMPT") or DEFAULT_PROMPT
+        self.tv = TV.from_env()
+        self.tools = TOOLS + ([self.tv.tool()] if self.tv else [])
+        if self.tv and not os.environ.get("SYSTEM_PROMPT"):
+            self.system += TV_PROMPT
         self.use_fallbacks = os.environ.get("CLAUDE_FALLBACKS", "true").lower() != "false"
 
         self.music_url = os.environ.get("MUSICNEST_URL", "").rstrip("/")
         self.music_key = _secret("MUSICNEST_KEY")
         host = os.environ.get("MUSICNEST_URL", "").split("://")[-1].split("/")[0].split(":")[0]
         self.allowed_hosts = {host.lower()} if host else set()
+        self.radio = Radio(speaker, self.music_url, self.music_key, self.allowed_hosts)
 
         kwargs = {"api_key": _secret("ANTHROPIC_API_KEY"), "timeout": 60.0}
         proxy = os.environ.get("CLAUDE_PROXY")
@@ -107,7 +123,7 @@ class Agent:
 
         self.messages = []
         self.last_turn = 0.0
-        self.pending_url = None
+        self.pending = None  # (url, track, new radio seed?) to play after the answer
         self.handed_over = None  # (command, time) given to the stock assistant
 
     # -- conversation --
@@ -117,7 +133,7 @@ class Agent:
         if now - self.last_turn > self.memory_seconds or len(self.messages) > 40:
             self.messages = []
         self.last_turn = now
-        self.pending_url = None
+        self.pending = None
         self.messages.append({"role": "user", "content": text})
 
         for _ in range(MAX_TOOL_ROUNDS):
@@ -147,7 +163,7 @@ class Agent:
             "max_tokens": self.max_tokens,
             "system": self.system,
             "messages": self.messages,
-            "tools": TOOLS,
+            "tools": self.tools,
             "output_config": {"effort": self.effort},
         }
         if self.use_fallbacks:
@@ -163,10 +179,16 @@ class Agent:
 
     async def after_reply(self):
         """Start music only after the spoken confirmation, not over it."""
-        url, self.pending_url = self.pending_url, None
-        if url:
-            ok = await self.speaker.play_url(url, self.allowed_hosts)
-            log.info("开始播放: %s", "ok" if ok else "失败")
+        pending, self.pending = self.pending, None
+        if not pending:
+            return
+        url, track, seed = pending
+        ok = await self.speaker.play_url(url, self.allowed_hosts)
+        log.info("开始播放: %s", "ok" if ok else "失败")
+        if seed:
+            self.radio.start(track)  # a failed start is skipped like any other
+        else:
+            self.radio.skipped_to(track)
 
     def is_echo_of_handover(self, text):
         """The stock assistant may log our handed-over command as a transcript."""
@@ -189,6 +211,10 @@ class Agent:
                 self.handed_over = (command, time.monotonic())
                 ok = await self.speaker.ask_xiaoai(command)
                 return ("已交给小爱" if ok else "小爱没有接收"), ok
+            if name == "tv_control" and self.tv:
+                return await self.tv.control(
+                    args.get("action"), args.get("app", ""), args.get("value", 0)
+                ), False
         except Exception as e:
             log.exception("工具 %s 失败", name)
             return f"失败: {type(e).__name__}", False
@@ -200,16 +226,14 @@ class Agent:
         found = await asyncio.to_thread(self._resolve, query)
         if not found or not found.get("url"):
             return f"没找到能播放的《{query}》"
-        self.pending_url = found["url"]
-        track = found.get("track") or {}
-        artists = "、".join(
-            a.get("name", "") for a in (track.get("artists") or []) if isinstance(a, dict)
-        )
-        title = track.get("name") or query
+        track = track_info(found.get("track"), found.get("platform", ""), found.get("track_id", ""))
+        track["title"] = track["title"] or query
+        self.pending = (found["url"], track, True)
         # Never log the URL: it carries the listener key.
-        log.info("找到: %s - %s (%s)", title, artists, found.get("platform"))
+        log.info("找到: %s - %s (%s)", track["title"], track["artist"], found.get("platform"))
         return json.dumps(
-            {"找到": title, "歌手": artists, "说明": "你回答后会自动开始播放"}, ensure_ascii=False
+            {"找到": track["title"], "歌手": track["artist"], "说明": "你回答后会自动开始播放"},
+            ensure_ascii=False,
         )
 
     def _resolve(self, query):
@@ -229,10 +253,25 @@ class Agent:
             ok, v = await self.speaker.set_volume(volume)
             return f"音量已设为 {v}" if ok else "调音量失败"
         if action == "pause":
+            self.radio.pause()
             return "已暂停" if await self.speaker.pause() else "暂停失败"
         if action == "stop":
+            self.radio.stop()
             return "已停止" if await self.speaker.stop() else "停止失败"
         if action == "resume":
             ok = await self.speaker.resume(self.allowed_hosts)
+            if ok:
+                self.radio.restarted()
             return "从头重放上一首" if ok else "没有可以继续的歌"
+        if action == "next":
+            if not self.radio.seed:
+                return "还没有在放歌，用 play_song 挑一首"
+            track = await self.radio.take_next()
+            if not track:
+                return "没找到下一首"
+            self.pending = (self.radio.play_url(track), track, False)
+            return json.dumps(
+                {"下一首": track["title"], "歌手": track["artist"], "说明": "你回答后会自动开始播放"},
+                ensure_ascii=False,
+            )
         return "不支持的操作"

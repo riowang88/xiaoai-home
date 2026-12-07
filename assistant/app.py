@@ -12,6 +12,9 @@ speaker; the open-xiaoai client forwards it here as an event. We then
      timers, smart-home devices),
   3. speak Claude's answer through the speaker's own TTS.
 
+When a song the user asked for ends, the radio (radio.py) plays a similar
+one from MusicNest, and keeps going until told to stop.
+
 One process: the open-xiaoai websocket server (Rust, via pyo3) runs inside
 this asyncio loop and is the only link to the speaker.
 """
@@ -94,19 +97,21 @@ class Assistant:
         self.task = asyncio.create_task(self.handle(text))
 
     async def handle(self, text):
-        abort = asyncio.create_task(self.speaker.abort_xiaoai())
-        try:
-            reply = await self.agent.answer(text)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            log.exception("回答失败")
-            reply = "出了点问题，稍后再试。"
-        await abort
-        if reply:
-            log.info("回答: %s", reply)
-            await self.speaker.say(reply)
-        await self.agent.after_reply()
+        # The radio must not start the next song in the middle of an answer.
+        with self.agent.radio.hold():
+            abort = asyncio.create_task(self.speaker.abort_xiaoai())
+            try:
+                reply = await self.agent.answer(text)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("回答失败")
+                reply = "出了点问题，稍后再试。"
+            await abort
+            if reply:
+                log.info("回答: %s", reply)
+                await self.speaker.say(reply)
+            await self.agent.after_reply()
 
     async def run(self):
         self.loop = asyncio.get_running_loop()

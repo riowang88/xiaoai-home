@@ -28,12 +28,16 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
 FROM python:3.12-slim
 ENV PYTHONUNBUFFERED=1
 WORKDIR /app
+# adb: the optional TV tool talks to an Android TV over the LAN.
+RUN apt-get update && apt-get install -y --no-install-recommends adb \
+    && rm -rf /var/lib/apt/lists/* \
+    && adb version
 COPY --from=builder /wheels /wheels
 # --no-deps: the wheel's metadata lists the whole bridge stack, which we do not run.
 RUN pip install --no-cache-dir --no-deps /wheels/*.whl \
     && pip install --no-cache-dir "anthropic==2.14.0" "requests==2.32.5" \
     && rm -rf /wheels \
     && python -c "import open_xiaoai_server, anthropic; print('ok')"
-COPY assistant/app.py assistant/agent.py assistant/speaker.py ./
+COPY assistant/app.py assistant/agent.py assistant/speaker.py assistant/tv.py assistant/radio.py ./
 EXPOSE 4399
 CMD ["python", "app.py"]

@@ -52,6 +52,10 @@ music and your history do not go through Xiaomi.
 - **Pause is stop.** A URL stream on this firmware reports `status 0` after
   pause and comes back on neither `play`, `resume` nor `toggle`, so
   "继续播放" replays the track from the start.
+- **The radio guesses when a song ends.** After a requested song, similar
+  ones follow from MusicNest's AI radio (needs it enabled there). The player
+  reports no position and a finished song looks like a paused one, so a stop
+  within 15 s of the track's length counts as the end; an earlier one waits.
 - Alarms, timers, weather and Mi Home devices are handed back to the stock
   assistant (`ask_xiaoai`), which answers them itself.
 - The Play Enhanced Edition (L05B/L05C) runs NuttX and cannot take this patch.

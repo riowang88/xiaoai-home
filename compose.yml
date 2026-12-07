@@ -3,6 +3,8 @@
 #   .env                       IMAGE_TAG=<commit sha>, MUSICNEST_URL, CLAUDE_PROXY
 #   secrets/anthropic_key      Claude API key
 #   secrets/musicnest_key      MusicNest listener key (not an admin key)
+#   adb/                       created on first start: the key an Android TV
+#                              was told to trust (optional TV_ADB / TV_APPS)
 #
 # One container. The speaker's client connects to 4399.
 #
@@ -29,8 +31,11 @@ services:
       - CLAUDE_PROXY=${CLAUDE_PROXY:-}
       - MUSICNEST_URL=${MUSICNEST_URL:?set MUSICNEST_URL (LAN address the speaker can reach) in .env}
       - MUSICNEST_KEY_FILE=/run/secrets/musicnest_key
+      - TV_ADB=${TV_ADB:-}
+      - TV_APPS=${TV_APPS:-}
     ports:
       - "4399:4399"
     volumes:
       - ./secrets/anthropic_key:/run/secrets/anthropic_key:ro
       - ./secrets/musicnest_key:/run/secrets/musicnest_key:ro
+      - ./adb:/root/.android

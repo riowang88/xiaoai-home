@@ -52,7 +52,9 @@ def agent(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
     monkeypatch.setenv("MUSICNEST_URL", "http://10.0.0.5:8080")
     monkeypatch.setenv("MUSICNEST_KEY", "k")
-    return Agent(FakeSpeaker())
+    a = Agent(FakeSpeaker())
+    a.radio._post = lambda body: {"tracks": []}  # no network from the radio
+    return a
 
 
 def script(agent, monkeypatch, *responses):
@@ -84,6 +86,43 @@ def test_play_song_defers_playback_until_after_reply(agent, monkeypatch):
     assert agent.speaker.calls == [("play", "http://10.0.0.5:8080/api/play/kuwo/1?key=k")]
     # tool_result went back paired with the call
     assert agent.messages[2]["content"][0]["tool_use_id"] == "t1"
+    # ...and the radio is seeded with it
+    assert agent.radio.active and agent.radio.seed["title"] == "晴天"
+    assert agent.radio.seed["artist"] == "周杰伦"
+
+
+def test_next_plays_a_radio_track_after_the_reply(agent, monkeypatch):
+    agent.radio.seed = {"title": "晴天", "artist": "周杰伦"}
+    agent.radio.queue = [{"title": "七里香", "artist": "周杰伦", "platform": "kuwo",
+                          "id": "94237", "duration_ms": 299000}]
+    script(
+        agent, monkeypatch,
+        resp("tool_use", tool("music_control", {"action": "next", "volume": 0})),
+        resp("end_turn", text("换成七里香")),
+    )
+    assert asyncio.run(agent.answer("换一首")) == "换成七里香"
+    assert agent.speaker.calls == []
+
+    async def go():
+        await agent.after_reply()
+        agent.radio.stop()
+
+    asyncio.run(go())
+    assert agent.speaker.calls == [("play", "http://10.0.0.5:8080/api/play/kuwo/94237?key=k")]
+    assert agent.radio.current["title"] == "七里香"
+
+
+def test_next_without_a_song_asks_for_one(agent):
+    out = asyncio.run(agent._music_control("next", 0))
+    assert "play_song" in out and agent.pending is None
+
+
+def test_pause_and_stop_reach_the_radio(agent):
+    agent.radio.active = True
+    asyncio.run(agent._music_control("pause", 0))
+    assert agent.radio.paused
+    asyncio.run(agent._music_control("stop", 0))
+    assert not agent.radio.active
 
 
 def test_handover_to_stock_assistant_is_silent_and_not_echoed(agent, monkeypatch):
@@ -122,3 +161,25 @@ def test_proxy_scoped_to_client(monkeypatch):
     a = Agent(FakeSpeaker())
     assert type(a.client._client).__name__ == "_DefaultHttpxClient"
     assert dict(agent_mod.os.environ) == before  # no process-wide proxy
+
+
+def test_tv_tool_only_when_configured(agent, monkeypatch):
+    assert [t["name"] for t in agent.tools] == [t["name"] for t in TOOLS]
+    monkeypatch.setenv("TV_ADB", "10.0.0.9:5555")
+    monkeypatch.setenv("TV_APPS", "ElderTV=org.eldertv.tv")
+    a = Agent(FakeSpeaker())
+    assert a.tools[-1]["name"] == "tv_control" and "tv_control" in a.system
+    seen = []
+
+    async def control(action, app, value):
+        seen.append((action, app, value))
+        return "电视音量 14 → 24（满格 100）"
+
+    a.tv.control = control
+    script(
+        a, monkeypatch,
+        resp("tool_use", tool("tv_control", {"action": "volume_up", "app": "", "value": 10})),
+        resp("end_turn", text("调大了")),
+    )
+    assert asyncio.run(a.answer("电视大声点")) == "调大了"
+    assert seen == [("volume_up", "", 10)]

@@ -17,6 +17,8 @@ log = logging.getLogger("speaker")
 SAFE_URL = re.compile(r"^[A-Za-z0-9._~:/?#\[\]@!&()*+,;=%-]+$")
 EMOJI = re.compile("[\U0001F000-\U0001FAFF☀-➿️‍]")
 MAX_SPOKEN_CHARS = 400
+# player_play_status: {"code": 0, "info": "{ \"status\": 1 }"}
+PLAY_STATUS = re.compile(r'status\\?"\s*:\s*(\d+)')
 
 
 def shell_quote(text):
@@ -103,6 +105,12 @@ class Speaker:
         if ok:
             self.last_url = url
         return ok
+
+    async def play_status(self):
+        """1 while something plays, 0 otherwise (paused and finished alike)."""
+        res = await self.sh("ubus call mediaplayer player_play_status", 5_000)
+        m = PLAY_STATUS.search(res.get("stdout", ""))
+        return int(m.group(1)) if m else None
 
     async def pause(self):
         return await self._ubus(

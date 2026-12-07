@@ -66,6 +66,23 @@ def test_play_url_quotes_json_and_remembers_url():
     assert sh.calls[0].startswith("ubus call mediaplayer player_play_url '{")
 
 
+@pytest.mark.parametrize(
+    "stdout,status",
+    [
+        # Verbatim from an LX06 on 1.94.13.
+        ('{\n\t"code": 0,\n\t"info": "{ \\"status\\": 1 }"\n}\n', 1),
+        ('{\n\t"code": 0,\n\t"info": "{ \\"status\\": 0 }"\n}\n', 0),
+        ("Command failed: Request timed out", None),
+    ],
+)
+def test_play_status_parses_ubus_output(stdout, status):
+    async def shell(script, timeout):
+        assert script == "ubus call mediaplayer player_play_status"
+        return json.dumps({"stdout": stdout, "stderr": "", "exit_code": 0})
+
+    assert asyncio.run(Speaker(shell).play_status()) == status
+
+
 def test_play_url_refuses_foreign_host():
     with pytest.raises(ValueError):
         asyncio.run(Speaker(FakeShell()).play_url("http://evil.example/a.mp3", HOSTS))
