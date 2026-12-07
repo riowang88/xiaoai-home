@@ -74,13 +74,11 @@ def test_play_song_defers_playback_until_after_reply(agent, monkeypatch):
         lambda q: {"url": "http://10.0.0.5:8080/api/play/kuwo/1?key=k", "platform": "kuwo",
                    "track": {"name": "晴天", "artists": [{"name": "周杰伦"}]}},
     )
-    script(
-        agent, monkeypatch,
-        resp("tool_use", tool("play_song", {"query": "晴天"})),
-        resp("end_turn", text("为你播放晴天")),
-    )
+    # One Claude call only: the spoken line is ours, short.
+    script(agent, monkeypatch, resp("tool_use", tool("play_song", {"query": "晴天"})))
     reply = asyncio.run(agent.answer("放首晴天"))
-    assert reply == "为你播放晴天"
+    assert reply == "好，放周杰伦的《晴天》"
+    assert agent.messages[-1] == {"role": "assistant", "content": reply}
     assert agent.speaker.calls == []          # nothing played yet
     asyncio.run(agent.after_reply())
     assert agent.speaker.calls == [("play", "http://10.0.0.5:8080/api/play/kuwo/1?key=k")]
@@ -95,12 +93,8 @@ def test_next_plays_a_radio_track_after_the_reply(agent, monkeypatch):
     agent.radio.seed = {"title": "晴天", "artist": "周杰伦"}
     agent.radio.queue = [{"title": "七里香", "artist": "周杰伦", "platform": "kuwo",
                           "id": "94237", "duration_ms": 299000}]
-    script(
-        agent, monkeypatch,
-        resp("tool_use", tool("music_control", {"action": "next", "volume": 0})),
-        resp("end_turn", text("换成七里香")),
-    )
-    assert asyncio.run(agent.answer("换一首")) == "换成七里香"
+    script(agent, monkeypatch, resp("tool_use", tool("music_control", {"action": "next", "volume": 0})))
+    assert asyncio.run(agent.answer("换一首")) == "换一首，周杰伦的《七里香》"
     assert agent.speaker.calls == []
 
     async def go():
@@ -110,6 +104,16 @@ def test_next_plays_a_radio_track_after_the_reply(agent, monkeypatch):
     asyncio.run(go())
     assert agent.speaker.calls == [("play", "http://10.0.0.5:8080/api/play/kuwo/94237?key=k")]
     assert agent.radio.current["title"] == "七里香"
+
+
+def test_song_not_found_goes_back_to_claude(agent, monkeypatch):
+    monkeypatch.setattr(agent, "_resolve", lambda q: None)
+    script(
+        agent, monkeypatch,
+        resp("tool_use", tool("play_song", {"query": "不存在的歌"})),
+        resp("end_turn", text("没找到这首")),
+    )
+    assert asyncio.run(agent.answer("放首不存在的歌")) == "没找到这首"
 
 
 def test_next_without_a_song_asks_for_one(agent):

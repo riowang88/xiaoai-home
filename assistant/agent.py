@@ -87,6 +87,17 @@ TOOLS = [
 ]
 
 
+def _starts_music(call):
+    return call.name == "play_song" or (
+        call.name == "music_control" and (call.input or {}).get("action") == "next"
+    )
+
+
+def _now_playing_line(track, new_seed):
+    song = f"{track['artist']}的《{track['title']}》" if track["artist"] else f"《{track['title']}》"
+    return f"好，放{song}" if new_seed else f"换一首，{song}"
+
+
 def _secret(name):
     path = os.environ.get(f"{name}_FILE")
     if path and os.path.exists(path):
@@ -155,6 +166,14 @@ class Agent:
             self.messages.append({"role": "user", "content": results})
             if silent:
                 return ""  # the stock assistant answers this one itself
+            if self.pending and all(_starts_music(c) for c in calls):
+                # A song was found: say so in a few words ourselves. Another
+                # round trip would add a second or more (several when the
+                # proxy is slow), and Claude's own line tends to run long,
+                # which delays the music by as long as it takes to read.
+                reply = _now_playing_line(*self.pending[1:])
+                self.messages.append({"role": "assistant", "content": reply})
+                return reply
         return "我没处理好这个请求。"
 
     def _create(self):
